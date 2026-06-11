@@ -1,0 +1,101 @@
+
+networks:
+  webnet:
+    driver: bridge
+  dbnet:
+    driver: bridge
+  backupnet:
+    driver: bridge
+
+volumes:
+  pgdata:
+  backup_repo:
+  web_static:
+
+services:
+
+  # ─── Serveur Web 1 ───────────────────────────────────────────────
+  web1:
+    volumes:
+      - web_static:/usr/share/nginx/html
+    build: ./web1
+    container_name: web1
+    networks:
+      - webnet
+      - dbnet
+    environment:
+      - SERVER_NAME=Serveur Web 1
+    restart: unless-stopped
+    labels:
+      - "project=b2"
+
+  # ─── Serveur Web 2 ───────────────────────────────────────────────
+  web2:
+    volumes:
+      - web_static:/usr/share/nginx/html
+    build: ./web2
+    container_name: web2
+    networks:
+      - webnet
+      - dbnet
+    environment:
+      - SERVER_NAME=Serveur Web 2
+    restart: unless-stopped
+    labels:
+      - "project=b2"
+
+  # ─── Load Balancer (Étape 4) ──────────────────────────────────────
+  loadbalancer:
+    build: ./loadbalancer
+    container_name: loadbalancer
+    ports:
+      - "80:80"
+    networks:
+      - webnet
+    depends_on:
+      - web1
+      - web2
+    restart: unless-stopped
+
+  # ─── Base de données PostgreSQL ───────────────────────────────────
+  db:
+    image: postgres:15-alpine
+    container_name: db
+    environment:
+      POSTGRES_DB: appdb
+      POSTGRES_USER: appuser
+      POSTGRES_PASSWORD: securepass123
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - dbnet
+      - backupnet
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appuser -d appdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── Serveur de sauvegarde (Étape 2 & 3) ─────────────────────────
+  backup:
+    build: ./backup
+    container_name: backup
+    volumes:
+      - backup_repo:/backup/repo
+      - ./backup/scripts:/backup/scripts:ro
+      - web_static:/backup/web_snapshot:ro
+    networks:
+      - backupnet
+      - webnet
+    environment:
+      - RESTIC_PASSWORD=MyStr0ngBackupP@ss
+      - DB_HOST=db
+      - DB_USER=appuser
+      - DB_PASSWORD=securepass123
+      - DB_NAME=appdb
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
